@@ -1,5 +1,6 @@
 import * as XLSX from "xlsx";
 import type { DatabaseSync } from "node:sqlite";
+import { invalidateAliasCache } from "./anonymize";
 
 export type TargetTable =
   | "responses"
@@ -13,7 +14,8 @@ export type TargetTable =
   | "reviews"
   | "no_detections"
   | "llm_comparisons_single"
-  | "llm_comparisons_multiple";
+  | "llm_comparisons_multiple"
+  | "detail_perubahan";
 
 export interface SheetPreview {
   sheetName: string;
@@ -94,6 +96,9 @@ export function detectTargetTable(
   }
   if (name === "multiple" || (h.has("comparison_status") && name.includes("multiple"))) {
     return "llm_comparisons_multiple";
+  }
+  if (name === "detail perubahan" || name.includes("perubahan") || name.includes("changelog")) {
+    return "detail_perubahan";
   }
   return null;
 }
@@ -444,9 +449,21 @@ export function ingestSheetRows(
         );
         inserted++;
       }
+    } else if (target === "detail_perubahan") {
+      const stmt = db.prepare(
+        `INSERT INTO detail_perubahan (row_json, imported_at) VALUES (?, ?)`
+      );
+      const now = new Date().toISOString();
+      for (const r of rows) {
+        const hasVal = Object.values(r).some((v) => toStr(v) !== "");
+        if (!hasVal) continue;
+        stmt.run(JSON.stringify(r), now);
+        inserted++;
+      }
     }
 
     db.exec("COMMIT");
+    invalidateAliasCache();
     return inserted;
   } catch (err) {
     db.exec("ROLLBACK");

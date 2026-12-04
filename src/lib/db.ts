@@ -226,5 +226,11 @@ export function initSchema(db: DatabaseSync) {
       sheets_imported TEXT,
       rows_imported INTEGER
     );
+
+    CREATE TABLE IF NOT EXISTS detail_perubahan (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      row_json TEXT,
+      imported_at TEXT
+    );
   `);
 }

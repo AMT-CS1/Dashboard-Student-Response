@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
+import { getMaskedId, resolveStudentId } from "@/lib/anonymize";
 
 export async function GET(
   _req: NextRequest,
@@ -7,15 +8,19 @@ export async function GET(
 ) {
   try {
     const { id } = await context.params;
-    const studentId = decodeURIComponent(id);
+    const rawId = decodeURIComponent(id);
     const db = getDb();
+    const studentId = resolveStudentId(db, rawId);
+    const alias = getMaskedId(db, studentId);
 
     const profile = db
       .prepare(
         `SELECT student_id, student_name, class, COUNT(*) as total_responses
          FROM responses WHERE student_id = ? GROUP BY student_id LIMIT 1`
       )
-      .get(studentId);
+      .get(studentId) as
+      | { student_id: string; student_name: string; class: string; total_responses: number }
+      | undefined;
 
     const hits = db
       .prepare(
@@ -50,7 +55,9 @@ export async function GET(
       .all(studentId);
 
     return NextResponse.json({
-      profile: profile || { student_id: studentId, student_name: "Unknown", class: "-", total_responses: 0 },
+      profile: profile
+        ? { ...profile, alias }
+        : { student_id: studentId, alias, student_name: "Unknown", class: "-", total_responses: 0 },
       hits,
       clusterSummary: clusterSummary || null,
       clusterDetails,

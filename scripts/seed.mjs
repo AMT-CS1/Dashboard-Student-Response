@@ -100,6 +100,9 @@ db.exec(`
     id INTEGER PRIMARY KEY AUTOINCREMENT, filename TEXT, uploaded_at TEXT, mode TEXT,
     sheets_imported TEXT, rows_imported INTEGER
   );
+  CREATE TABLE detail_perubahan (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, row_json TEXT, imported_at TEXT
+  );
 `);
 
 const toStr = (v) => (v === null || v === undefined ? "" : String(v).trim());
@@ -259,6 +262,19 @@ for (const approach of ["Single", "Multiple"]) {
     return c;
   });
 }
+
+runSheet("Detail Perubahan", (rows) => {
+  const stmt = db.prepare(`INSERT INTO detail_perubahan (row_json, imported_at) VALUES (?, ?)`);
+  const now = new Date().toISOString();
+  let c = 0;
+  for (const r of rows) {
+    const hasVal = Object.values(r).some((v) => toStr(v) !== "");
+    if (!hasVal) continue;
+    stmt.run(JSON.stringify(r), now);
+    c++;
+  }
+  return c;
+});
 
 db.exec(`
   CREATE INDEX idx_responses_student ON responses(student_id);

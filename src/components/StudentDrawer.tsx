@@ -6,6 +6,7 @@ import { X, Code2, CheckCircle2, AlertTriangle, Layers, Cpu } from "lucide-react
 interface StudentData {
   profile: {
     student_id: string;
+    alias?: string;
     student_name: string;
     class: string;
     total_responses: number;
@@ -49,9 +50,11 @@ interface StudentData {
 
 export function StudentDrawer({
   studentId,
+  showRealIdentity = false,
   onClose,
 }: {
   studentId: string | null;
+  showRealIdentity?: boolean;
   onClose: () => void;
 }) {
   const [data, setData] = useState<StudentData | null>(null);
@@ -80,11 +83,15 @@ export function StudentDrawer({
               Student 360° Profile
             </div>
             <h2 className="text-xl font-bold mt-0.5">
-              {data?.profile?.student_name || studentId}
+              {showRealIdentity
+                ? data?.profile?.student_name || studentId
+                : data?.profile?.alias || "MHS-???"}
             </h2>
             <div className="flex flex-wrap gap-2 mt-1.5 text-xs text-slate-500 dark:text-slate-400">
               <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono">
-                NIM: {studentId}
+                {showRealIdentity
+                  ? `NIM: ${data?.profile?.student_id || studentId}`
+                  : `ID: ${data?.profile?.alias || "MHS-???"}`}
               </span>
               {data?.profile?.class && (
                 <span className="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 font-medium">

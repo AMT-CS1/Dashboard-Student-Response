@@ -26,13 +26,19 @@ interface OverviewData {
     labMpCount: number;
     positiveMcCount: number;
     negativeMcCount: number;
+    unknownMcCount?: number;
     psPassedCount: number;
   };
   weeklyActivity: Array<{ week: number; HW_MP: number; HW_PS: number; LAB_MP: number; positive_mc: number }>;
-  topMisconceptions: Array<{ code: string; total_tested: number; positive_hits: number; hit_rate: number }>;
+  topMisconceptions: Array<{ code: string; total_tested: number; positive_hits: number; hit_rate: number; isLowN?: boolean }>;
   classBreakdown: Array<{ class: string; students: number; responses: number; positive_hits: number; mp_answered: number }>;
   clusterCounts: Array<{ cluster: string; count: number }>;
   reviewProgress: { total: number; reviewed: number };
+  quality?: {
+    contradictedCount: number;
+    contradictedExcluded: boolean;
+    unknownCount: number;
+  };
   filters: { classes: string[]; weeks: number[] };
 }
 
@@ -41,19 +47,28 @@ const PIE_COLORS = ["#10b981", "#f59e0b", "#ef4444", "#6366f1", "#94a3b8"];
 export default function OverviewPage() {
   const [data, setData] = useState<OverviewData | null>(null);
   const [selectedClass, setSelectedClass] = useState("");
-  const [selectedWeek, setSelectedWeek] = useState("");
+  const [weekMode, setWeekMode] = useState<"all" | "single" | "range">("all");
+  const [weekStart, setWeekStart] = useState<number>(2);
+  const [weekEnd, setWeekEnd] = useState<number>(6);
+  const [activity, setActivity] = useState<"BOTH" | "HW_MP" | "LAB_MP">("BOTH");
+  const [contradicted, setContradicted] = useState<"exclude" | "include">("exclude");
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     setLoading(true);
-    const params = new URLSearchParams();
+    const params = new URLSearchParams({
+      weekMode,
+      weekStart: String(weekStart),
+      weekEnd: String(weekEnd),
+      activity,
+      contradicted,
+    });
     if (selectedClass) params.set("class", selectedClass);
-    if (selectedWeek) params.set("week", selectedWeek);
     fetch(`/api/overview?${params.toString()}`)
       .then((r) => r.json())
       .then((d) => setData(d))
       .finally(() => setLoading(false));
-  }, [selectedClass, selectedWeek]);
+  }, [selectedClass, weekMode, weekStart, weekEnd, activity, contradicted]);
 
   if (!data && loading) {
     return <div className="py-20 text-center text-slate-500">Loading dashboard overview...</div>;
@@ -87,14 +102,65 @@ export default function OverviewPage() {
             ))}
           </select>
           <select
-            value={selectedWeek}
-            onChange={(e) => setSelectedWeek(e.target.value)}
+            value={activity}
+            onChange={(e) => setActivity(e.target.value as "BOTH" | "HW_MP" | "LAB_MP")}
             className="px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
           >
-            <option value="">All Weeks</option>
-            {data.filters.weeks.map((w) => (
-              <option key={w} value={w}>Week {w}</option>
-            ))}
+            <option value="BOTH">HW_MP + LAB_MP</option>
+            <option value="HW_MP">HW_MP</option>
+            <option value="LAB_MP">LAB_MP</option>
+          </select>
+          <select
+            value={weekMode}
+            onChange={(e) => setWeekMode(e.target.value as "all" | "single" | "range")}
+            className="px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+          >
+            <option value="all">All Weeks (2–6)</option>
+            <option value="single">Single Week</option>
+            <option value="range">Week Range</option>
+          </select>
+          {weekMode === "single" && (
+            <select
+              value={weekStart}
+              onChange={(e) => setWeekStart(Number(e.target.value))}
+              className="px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+            >
+              {data.filters.weeks.map((w) => (
+                <option key={w} value={w}>Week {w}</option>
+              ))}
+            </select>
+          )}
+          {weekMode === "range" && (
+            <div className="flex items-center gap-1">
+              <select
+                value={weekStart}
+                onChange={(e) => setWeekStart(Number(e.target.value))}
+                className="px-2 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              >
+                {data.filters.weeks.map((w) => (
+                  <option key={w} value={w}>W{w}</option>
+                ))}
+              </select>
+              <span className="text-slate-400">–</span>
+              <select
+                value={weekEnd}
+                onChange={(e) => setWeekEnd(Number(e.target.value))}
+                className="px-2 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              >
+                {data.filters.weeks.map((w) => (
+                  <option key={w} value={w}>W{w}</option>
+                ))}
+              </select>
+            </div>
+          )}
+          <select
+            value={contradicted}
+            onChange={(e) => setContradicted(e.target.value as "exclude" | "include")}
+            className="px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+            title="Respons bertentangan vs Bank Soal"
+          >
+            <option value="exclude">Exclude Contradicted ({data.quality?.contradictedCount ?? 0})</option>
+            <option value="include">Include Contradicted</option>
           </select>
         </div>
       </div>
@@ -188,15 +254,20 @@ export default function OverviewPage() {
       {/* Charts Row 2 */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200 dark:border-slate-800">
-          <h2 className="font-semibold mb-4">Top Misconception Codes (Positive Hits)</h2>
+          <h2 className="font-semibold mb-1">Top Misconception Codes (Student Prevalence %)</h2>
+          <p className="text-xs text-slate-500 mb-3">
+            {data.quality
+              ? `Contradicted: ${data.quality.contradictedCount.toLocaleString()} (${data.quality.contradictedExcluded ? "excluded" : "included"}) • Unknown: ${data.quality.unknownCount.toLocaleString()} (separate)`
+              : ""}
+          </p>
           <div className="h-80">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={data.topMisconceptions} layout="vertical" margin={{ left: 20 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.2} />
-                <XAxis type="number" />
+                <XAxis type="number" domain={[0, 100]} unit="%" />
                 <YAxis type="category" dataKey="code" width={70} />
-                <Tooltip />
-                <Bar dataKey="positive_hits" fill="#f43f5e" name="Positive Hits" radius={[0, 4, 4, 0]} />
+                <Tooltip formatter={(val: number) => [`${val}%`, "Prevalence"]} />
+                <Bar dataKey="hit_rate" fill="#f43f5e" name="Prevalence (%)" radius={[0, 4, 4, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
