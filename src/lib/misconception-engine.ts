@@ -136,7 +136,7 @@ function classifyOptionFeedback(
   return { kind: "unparseable", codes: [] };
 }
 
-function loadBankMap(db: DatabaseSync): Map<string, ParsedBankQuestion> {
+export function loadBankMap(db: DatabaseSync): Map<string, ParsedBankQuestion> {
   const rows = db
     .prepare(
       `SELECT question_id, correct_answer, list_misconception,
@@ -313,7 +313,7 @@ export function computeMisconceptionAnalytics(
        FROM responses
        WHERE ${where.join(" AND ")}`
     )
-    .all(...sqlParams) as RawResponseRow[];
+    .all(...sqlParams) as unknown as RawResponseRow[];
 
   // Deduplicate if unit === "question": per (student_id, activity_type, question),
   // keep latest non-unknown attempt by timestamp (fallback to latest unknown).

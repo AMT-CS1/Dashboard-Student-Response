@@ -6,46 +6,116 @@ import {
   parseAnalyticsParams,
 } from "@/lib/misconception-engine";
 
+const MERGED_WEEK_PAIRS: ReadonlyArray<readonly [number, number]> = [
+  [5, 6],
+  [11, 12],
+  [13, 14],
+];
+
 export async function GET(req: NextRequest) {
   try {
     const db = getDb();
     const { searchParams } = new URL(req.url);
     const params = parseAnalyticsParams(searchParams);
 
-    const analytics = computeMisconceptionAnalytics(db, params);
+    const rawWeeks = (
+      db
+        .prepare("SELECT DISTINCT week FROM responses WHERE week IS NOT NULL ORDER BY week ASC")
+        .all() as { week: number }[]
+    ).map((r) => r.week);
+
+    const activeMergedPairs = MERGED_WEEK_PAIRS.filter(
+      ([a, b]) => rawWeeks.includes(a) && rawWeeks.includes(b)
+    );
+    const mergedEndByStart = new Map<number, number>(activeMergedPairs.map(([a, b]) => [a, b]));
+    const mergedStartByEnd = new Map<number, number>(activeMergedPairs.map(([a, b]) => [b, a]));
+
+    // Expand merged week pair selections (5-6, 11-12, 13-14) to cover both weeks
+    const effectiveParams = { ...params };
+    if (activeMergedPairs.length > 0) {
+      if (params.weekMode === "single") {
+        const pairEnd = mergedEndByStart.get(params.weekStart);
+        const pairStart = mergedStartByEnd.get(params.weekStart);
+        if (pairEnd !== undefined) {
+          effectiveParams.weekMode = "range";
+          effectiveParams.weekStart = params.weekStart;
+          effectiveParams.weekEnd = pairEnd;
+        } else if (pairStart !== undefined) {
+          effectiveParams.weekMode = "range";
+          effectiveParams.weekStart = pairStart;
+          effectiveParams.weekEnd = params.weekStart;
+        }
+      } else if (params.weekMode === "range") {
+        const expandedStart = mergedStartByEnd.get(effectiveParams.weekStart);
+        if (expandedStart !== undefined) effectiveParams.weekStart = expandedStart;
+        const expandedEnd = mergedEndByStart.get(effectiveParams.weekEnd);
+        if (expandedEnd !== undefined) effectiveParams.weekEnd = expandedEnd;
+      }
+    }
+
+    const analytics = computeMisconceptionAnalytics(db, effectiveParams);
     const aliasMaps = getStudentAliasMaps(db);
 
     // HW to LAB progression (filtered by week if applicable)
     const progWhere: string[] = [];
     const progParams: (string | number)[] = [];
-    if (params.weekMode === "single") {
+    if (effectiveParams.weekMode === "single") {
       progWhere.push("mh.week = ?");
-      progParams.push(params.weekStart);
-    } else if (params.weekMode === "range") {
+      progParams.push(effectiveParams.weekStart);
+    } else if (effectiveParams.weekMode === "range") {
       progWhere.push("mh.week BETWEEN ? AND ?");
-      progParams.push(params.weekStart, params.weekEnd);
+      progParams.push(effectiveParams.weekStart, effectiveParams.weekEnd);
     }
-    if (params.classFilter) {
+    if (effectiveParams.classFilter) {
       progWhere.push("sc.class = ?");
-      progParams.push(params.classFilter);
+      progParams.push(effectiveParams.classFilter);
     }
 
-    const progression = db
+    const periodExpr =
+      activeMergedPairs.length > 0
+        ? `CASE ${activeMergedPairs.map(([a, b]) => `WHEN mh.week = ${b} THEN ${a}`).join(" ")} ELSE mh.week END`
+        : "mh.week";
+    const progressionRaw = db
       .prepare(
         `SELECT
-          mh.week,
+          period_week as week,
           COUNT(*) as total_student_weeks,
-          SUM(CASE WHEN mh.hw_misconception != '' AND mh.lab_misconception = '' AND mh.is_labmp_exist = 1 THEN 1 ELSE 0 END) as hw_mc_to_lab_clean,
-          SUM(CASE WHEN mh.hw_misconception != '' AND mh.lab_misconception != '' THEN 1 ELSE 0 END) as persistent_mc,
-          SUM(CASE WHEN mh.hw_misconception = '' AND mh.is_hwmp_exist = 1 AND mh.lab_misconception != '' THEN 1 ELSE 0 END) as suspicious_lab_mc,
-          SUM(CASE WHEN mh.hw_misconception = '' AND mh.lab_misconception = '' AND mh.is_hwmp_exist = 1 AND mh.is_labmp_exist = 1 THEN 1 ELSE 0 END) as both_clean
-        FROM misconception_hits mh
-        LEFT JOIN student_classes sc ON mh.student_id = sc.student_id
-        ${progWhere.length ? `WHERE ${progWhere.join(" AND ")}` : ""}
-        GROUP BY mh.week
-        ORDER BY mh.week ASC`
+          SUM(CASE WHEN has_hw_mc = 1 AND has_lab_mc = 0 AND has_labmp = 1 THEN 1 ELSE 0 END) as hw_mc_to_lab_clean,
+          SUM(CASE WHEN has_hw_mc = 1 AND has_lab_mc = 1 THEN 1 ELSE 0 END) as persistent_mc,
+          SUM(CASE WHEN has_hw_mc = 0 AND has_hwmp = 1 AND has_lab_mc = 1 THEN 1 ELSE 0 END) as suspicious_lab_mc,
+          SUM(CASE WHEN has_hw_mc = 0 AND has_lab_mc = 0 AND has_hwmp = 1 AND has_labmp = 1 THEN 1 ELSE 0 END) as both_clean
+        FROM (
+          SELECT
+            mh.student_id,
+            ${periodExpr} as period_week,
+            MAX(CASE WHEN mh.hw_misconception != '' THEN 1 ELSE 0 END) as has_hw_mc,
+            MAX(CASE WHEN mh.lab_misconception != '' THEN 1 ELSE 0 END) as has_lab_mc,
+            MAX(mh.is_hwmp_exist) as has_hwmp,
+            MAX(mh.is_labmp_exist) as has_labmp
+          FROM misconception_hits mh
+          LEFT JOIN student_classes sc ON mh.student_id = sc.student_id
+          ${progWhere.length ? `WHERE ${progWhere.join(" AND ")}` : ""}
+          GROUP BY mh.student_id, period_week
+        )
+        GROUP BY period_week
+        ORDER BY period_week ASC`
       )
-      .all(...progParams);
+      .all(...progParams) as Array<{
+      week: number;
+      total_student_weeks: number;
+      hw_mc_to_lab_clean: number;
+      persistent_mc: number;
+      suspicious_lab_mc: number;
+      both_clean: number;
+    }>;
+
+    const progression = progressionRaw.map((row) => {
+      const end = mergedEndByStart.get(row.week);
+      return {
+        ...row,
+        label: end !== undefined ? `Pekan ${row.week}–${end}` : `Pekan ${row.week}`,
+      };
+    });
 
     const clusterRaw = db
       .prepare(
@@ -68,11 +138,7 @@ export async function GET(req: NextRequest) {
         .all() as { class: string }[]
     ).map((r) => r.class);
 
-    const weeks = (
-      db
-        .prepare("SELECT DISTINCT week FROM responses WHERE week IS NOT NULL ORDER BY week ASC")
-        .all() as { week: number }[]
-    ).map((r) => r.week);
+    const weeks = rawWeeks.filter((w) => !mergedStartByEnd.has(w));
 
     const students = params.classFilter
       ? aliasMaps.list.filter((s) => s.class === params.classFilter)
@@ -99,6 +165,8 @@ export async function GET(req: NextRequest) {
       filters: {
         classes,
         weeks,
+        rawWeeks,
+        mergedWeekPairs: activeMergedPairs,
         students,
       },
     });

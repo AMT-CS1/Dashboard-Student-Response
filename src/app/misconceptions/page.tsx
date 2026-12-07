@@ -79,6 +79,7 @@ interface MisconceptionApiData {
   totalActiveStudents: number;
   progression: Array<{
     week: number;
+    label?: string;
     total_student_weeks: number;
     hw_mc_to_lab_clean: number;
     persistent_mc: number;
@@ -103,6 +104,8 @@ interface MisconceptionApiData {
   filters: {
     classes: string[];
     weeks: number[];
+    rawWeeks?: number[];
+    mergedWeekPairs?: Array<[number, number]>;
     students: Array<{ student_id: string; alias: string; class: string }>;
   };
 }
@@ -115,7 +118,7 @@ export default function MisconceptionsPage() {
   // Section A: Pemilihan data
   const [weekMode, setWeekMode] = useState<"all" | "single" | "range">("all");
   const [weekStart, setWeekStart] = useState<number>(2);
-  const [weekEnd, setWeekEnd] = useState<number>(6);
+  const [weekEnd, setWeekEnd] = useState<number>(5);
   const [activity, setActivity] = useState<"BOTH" | "HW_MP" | "LAB_MP">("BOTH");
   const [classFilter, setClassFilter] = useState("");
   const [level, setLevel] = useState<"code" | "family">("code");
@@ -141,7 +144,7 @@ export default function MisconceptionsPage() {
   const resetControls = () => {
     setWeekMode("all");
     setWeekStart(2);
-    setWeekEnd(6);
+    setWeekEnd(5);
     setActivity("BOTH");
     setClassFilter("");
     setLevel("code");
@@ -242,7 +245,18 @@ export default function MisconceptionsPage() {
     });
   }, [data, clusterFilter, clusterSearch, showRealIdentity]);
 
-  const availableWeeks = data?.filters?.weeks?.length ? data.filters.weeks : [2, 3, 4, 5, 6];
+  const mergedWeekPairs: Array<[number, number]> = data?.filters?.mergedWeekPairs ?? [[5, 6]];
+  const mergedEndByStart = new Map<number, number>(mergedWeekPairs);
+  const availableWeeks = data?.filters?.weeks?.length ? data.filters.weeks : [2, 3, 4, 5];
+  const rawWeeks = data?.filters?.rawWeeks?.length ? data.filters.rawWeeks : [2, 3, 4, 5, 6];
+  const formatWeekLabel = (w: number) => {
+    const end = mergedEndByStart.get(w);
+    return end !== undefined ? `Pekan ${w}–${end}` : `Pekan ${w}`;
+  };
+  const formatWeekShort = (w: number) => {
+    const end = mergedEndByStart.get(w);
+    return end !== undefined ? `P${w}–${end}` : `P${w}`;
+  };
 
   if (!data && loading) {
     return <div className="py-20 text-center text-slate-500">Memuat analitik miskonsepsi...</div>;
@@ -298,7 +312,7 @@ export default function MisconceptionsPage() {
                   onChange={(e) => setWeekMode(e.target.value as "all" | "single" | "range")}
                   className="flex-1 px-2.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
                 >
-                  <option value="all">Semua pekan ({availableWeeks[0]}–{availableWeeks[availableWeeks.length - 1]})</option>
+                  <option value="all">Semua pekan ({rawWeeks[0]}–{rawWeeks[rawWeeks.length - 1]})</option>
                   <option value="single">Satu pekan</option>
                   <option value="range">Rentang pekan</option>
                 </select>
@@ -306,10 +320,10 @@ export default function MisconceptionsPage() {
                   <select
                     value={weekStart}
                     onChange={(e) => setWeekStart(Number(e.target.value))}
-                    className="w-24 px-2 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                    className="w-32 px-2 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
                   >
                     {availableWeeks.map((w) => (
-                      <option key={w} value={w}>Pekan {w}</option>
+                      <option key={w} value={w}>{formatWeekLabel(w)}</option>
                     ))}
                   </select>
                 )}
@@ -318,20 +332,20 @@ export default function MisconceptionsPage() {
                     <select
                       value={weekStart}
                       onChange={(e) => setWeekStart(Number(e.target.value))}
-                      className="w-20 px-1.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                      className="w-24 px-1.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
                     >
                       {availableWeeks.map((w) => (
-                        <option key={w} value={w}>P{w}</option>
+                        <option key={w} value={w}>{formatWeekShort(w)}</option>
                       ))}
                     </select>
                     <span className="self-center text-xs text-slate-400">–</span>
                     <select
                       value={weekEnd}
                       onChange={(e) => setWeekEnd(Number(e.target.value))}
-                      className="w-20 px-1.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                      className="w-24 px-1.5 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
                     >
                       {availableWeeks.map((w) => (
-                        <option key={w} value={w}>P{w}</option>
+                        <option key={w} value={w}>{formatWeekShort(w)}</option>
                       ))}
                     </select>
                   </>
@@ -1007,9 +1021,9 @@ export default function MisconceptionsPage() {
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={data.progression}>
               <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.2} />
-              <XAxis dataKey="week" tickFormatter={(w) => `Pekan ${w}`} />
+              <XAxis dataKey="week" tickFormatter={(w) => formatWeekLabel(Number(w))} />
               <YAxis />
-              <Tooltip />
+              <Tooltip labelFormatter={(w) => formatWeekLabel(Number(w))} />
               <Legend />
               <Bar dataKey="both_clean" fill="#10b981" name="Both Clean" />
               <Bar dataKey="hw_mc_to_lab_clean" fill="#38bdf8" name="HW MC → LAB Clean (Membaik)" />

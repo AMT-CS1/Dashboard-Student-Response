@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   LayoutDashboard,
+  LineChart,
   Flame,
   GitCompare,
   ClipboardCheck,
@@ -40,6 +41,7 @@ export function useDashboard() {
 
 const NAV_ITEMS = [
   { href: "/", label: "Overview", icon: LayoutDashboard },
+  { href: "/analytics", label: "Deep Analysis", icon: LineChart },
   { href: "/misconceptions", label: "Misconceptions & Clusters", icon: Flame },
   { href: "/llm-comparison", label: "LLM Single vs Multiple", icon: GitCompare },
   { href: "/review", label: "Review Workbench", icon: ClipboardCheck },
