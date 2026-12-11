@@ -21,6 +21,9 @@ import {
   User,
   RotateCcw,
   FileSpreadsheet,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
 } from "lucide-react";
 import { useDashboard } from "@/components/DashboardShell";
 
@@ -141,6 +144,38 @@ export default function MisconceptionsPage() {
   const [clusterSearch, setClusterSearch] = useState("");
   const [showChanges, setShowChanges] = useState(false);
 
+  type SortKey =
+    | "evaluatedStudents"
+    | "hasMisconceptionStudents"
+    | "prevalenceRate"
+    | "totalTested"
+    | "totalIdentified"
+    | "avgTested"
+    | "unknownCount";
+  type ChartMetric = "prevalenceRate" | "totalTested" | "totalIdentified";
+
+  const [sortKey, setSortKey] = useState<SortKey>("prevalenceRate");
+  const [sortDir, setSortDir] = useState<"desc" | "asc">("desc");
+  const [chartMetric, setChartMetric] = useState<ChartMetric>("prevalenceRate");
+
+  const handleSort = (key: SortKey) => {
+    if (sortKey === key) {
+      setSortDir((prev) => (prev === "desc" ? "asc" : "desc"));
+    } else {
+      setSortKey(key);
+      setSortDir("desc");
+    }
+    if (key === "prevalenceRate" || key === "totalTested" || key === "totalIdentified") {
+      setChartMetric(key);
+    }
+  };
+
+  const handleChartMetric = (metric: ChartMetric) => {
+    setChartMetric(metric);
+    setSortKey(metric);
+    setSortDir("desc");
+  };
+
   const resetControls = () => {
     setWeekMode("all");
     setWeekStart(2);
@@ -156,6 +191,9 @@ export default function MisconceptionsPage() {
     setUnknownMode("separate");
     setMinEvaluated(10);
     setLowNMode("flag");
+    setSortKey("prevalenceRate");
+    setSortDir("desc");
+    setChartMetric("prevalenceRate");
   };
 
   useEffect(() => {
@@ -199,6 +237,31 @@ export default function MisconceptionsPage() {
 
   const toggleFamily = (fam: string) => {
     setExpandedFamilies((prev) => ({ ...prev, [fam]: !prev[fam] }));
+  };
+
+  const sortedItems = useMemo(() => {
+    if (!data) return [];
+    const cmp = (a: CodeMetricItem, b: CodeMetricItem) => {
+      const diff = (a[sortKey] - b[sortKey]) * (sortDir === "desc" ? -1 : 1);
+      if (diff !== 0) return diff;
+      return b.evaluatedStudents - a.evaluatedStudents;
+    };
+    return [...data.items].sort(cmp).map((item) =>
+      item.children && item.children.length > 0
+        ? { ...item, children: [...item.children].sort(cmp) }
+        : item
+    );
+  }, [data, sortKey, sortDir]);
+
+  const renderSortIcon = (key: SortKey) => {
+    if (sortKey !== key) {
+      return <ArrowUpDown className="w-3 h-3 opacity-40" />;
+    }
+    return sortDir === "desc" ? (
+      <ArrowDown className="w-3 h-3 text-indigo-600 dark:text-indigo-400" />
+    ) : (
+      <ArrowUp className="w-3 h-3 text-indigo-600 dark:text-indigo-400" />
+    );
   };
 
   const { classes, codes, matrix } = useMemo(() => {
@@ -818,30 +881,91 @@ export default function MisconceptionsPage() {
           {/* Prevalence Chart + Expandable Table */}
           <div className="grid grid-cols-1 xl:grid-cols-5 gap-6">
             <div className="xl:col-span-2 bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200 dark:border-slate-800">
-              <h2 className="font-semibold mb-1">
-                Prevalensi Miskonsepsi ({level === "family" ? "Per Family" : "Top 14 Kode"})
-              </h2>
+              <div className="flex flex-wrap items-start justify-between gap-2 mb-1">
+                <h2 className="font-semibold">
+                  {chartMetric === "prevalenceRate"
+                    ? "Prevalensi Miskonsepsi"
+                    : chartMetric === "totalTested"
+                    ? "Total Evidence Dites"
+                    : "Total Teridentifikasi"}{" "}
+                  ({level === "family" ? "Per Family" : "Top 14 Kode"})
+                </h2>
+                <div className="inline-flex rounded-md border border-slate-200 dark:border-slate-700 overflow-hidden text-[11px]">
+                  {(
+                    [
+                      ["prevalenceRate", "Prevalensi %"],
+                      ["totalTested", "Total Dites"],
+                      ["totalIdentified", "Teridentifikasi"],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => handleChartMetric(key)}
+                      className={`px-2 py-1 font-medium transition-colors ${
+                        chartMetric === key
+                          ? key === "totalTested"
+                            ? "bg-sky-600 text-white"
+                            : key === "totalIdentified"
+                            ? "bg-amber-600 text-white"
+                            : "bg-indigo-600 text-white"
+                          : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <p className="text-xs text-slate-500 mb-4">
-                % mahasiswa memiliki miskonsepsi (teridentifikasi ≥ {minIdentified} dari mahasiswa dites ≥ {minTested})
+                {chartMetric === "prevalenceRate"
+                  ? `% mahasiswa memiliki miskonsepsi (teridentifikasi ≥ ${minIdentified} dari mahasiswa dites ≥ ${minTested})`
+                  : chartMetric === "totalTested"
+                  ? `Total evaluasi valid pada filter aktif (${activity === "BOTH" ? "HW + LAB" : activity})`
+                  : `Total temuan miskonsepsi positif pada filter aktif (${activity === "BOTH" ? "HW + LAB" : activity})`}
               </p>
               <div className="h-96">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart
-                    data={data.items.slice(0, 14)}
+                    data={sortedItems.slice(0, 14)}
                     layout="vertical"
                     margin={{ left: 10, right: 16 }}
                   >
                     <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.2} />
-                    <XAxis type="number" domain={[0, 100]} unit="%" />
+                    {chartMetric === "prevalenceRate" ? (
+                      <XAxis type="number" domain={[0, 100]} unit="%" />
+                    ) : (
+                      <XAxis
+                        type="number"
+                        domain={[0, "auto"]}
+                        tickFormatter={(v: number) => v.toLocaleString("id-ID")}
+                      />
+                    )}
                     <YAxis type="category" dataKey="code" width={64} tick={{ fontSize: 11 }} />
                     <Tooltip
-                      formatter={(val: number) => [`${val}%`, "Prevalensi"]}
+                      formatter={(val: number) =>
+                        chartMetric === "prevalenceRate"
+                          ? [`${val}%`, "Prevalensi"]
+                          : chartMetric === "totalTested"
+                          ? [Number(val).toLocaleString("id-ID"), "Total Dites"]
+                          : [Number(val).toLocaleString("id-ID"), "Teridentifikasi"]
+                      }
                     />
-                    <Bar dataKey="prevalenceRate" radius={[0, 4, 4, 0]}>
-                      {data.items.slice(0, 14).map((entry) => (
+                    <Bar dataKey={chartMetric} radius={[0, 4, 4, 0]}>
+                      {sortedItems.slice(0, 14).map((entry) => (
                         <Cell
                           key={entry.code}
-                          fill={entry.isLowN ? "#a855f7" : entry.prevalenceRate >= 40 ? "#e11d48" : "#6366f1"}
+                          fill={
+                            entry.isLowN
+                              ? "#a855f7"
+                              : chartMetric === "totalTested"
+                              ? "#0284c7"
+                              : chartMetric === "totalIdentified"
+                              ? "#d97706"
+                              : entry.prevalenceRate >= 40
+                              ? "#e11d48"
+                              : "#6366f1"
+                          }
                         />
                       ))}
                     </Bar>
@@ -854,10 +978,10 @@ export default function MisconceptionsPage() {
               <div className="flex items-center justify-between mb-3">
                 <div>
                   <h2 className="font-semibold">
-                    Tabel Prevalensi ({level === "family" ? "Klik Family untuk buka Kode" : `${data.items.length} Kode`})
+                    Tabel Prevalensi ({level === "family" ? "Klik Family untuk buka Kode" : `${sortedItems.length} Kode`})
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Total mahasiswa aktif pada filter: <b>{data.totalActiveStudents}</b>
+                    Total mahasiswa aktif pada filter: <b>{data.totalActiveStudents}</b> • Klik header kolom untuk mengurutkan
                   </p>
                 </div>
               </div>
@@ -866,17 +990,75 @@ export default function MisconceptionsPage() {
                   <thead className="uppercase text-slate-500 border-b border-slate-200 dark:border-slate-800 sticky top-0 bg-white dark:bg-slate-900">
                     <tr>
                       <th className="py-2 pr-3">{level === "family" ? "Family / Kode" : "Kode"}</th>
-                      <th className="py-2 px-2 text-right">Dinilai (N)</th>
-                      <th className="py-2 px-2 text-right">Memiliki MC</th>
-                      <th className="py-2 px-2 text-right">Prevalensi</th>
-                      <th className="py-2 px-2 text-right">Rata² Dites</th>
+                      <th className="py-2 px-2 text-right">
+                        <button
+                          type="button"
+                          onClick={() => handleSort("evaluatedStudents")}
+                          className="inline-flex items-center justify-end gap-1 hover:text-slate-800 dark:hover:text-slate-200 uppercase"
+                        >
+                          Dinilai (N) {renderSortIcon("evaluatedStudents")}
+                        </button>
+                      </th>
+                      <th className="py-2 px-2 text-right">
+                        <button
+                          type="button"
+                          onClick={() => handleSort("hasMisconceptionStudents")}
+                          className="inline-flex items-center justify-end gap-1 hover:text-slate-800 dark:hover:text-slate-200 uppercase"
+                        >
+                          Memiliki MC {renderSortIcon("hasMisconceptionStudents")}
+                        </button>
+                      </th>
+                      <th className="py-2 px-2 text-right">
+                        <button
+                          type="button"
+                          onClick={() => handleSort("prevalenceRate")}
+                          className="inline-flex items-center justify-end gap-1 hover:text-slate-800 dark:hover:text-slate-200 uppercase"
+                        >
+                          Prevalensi {renderSortIcon("prevalenceRate")}
+                        </button>
+                      </th>
+                      <th className="py-2 px-2 text-right">
+                        <button
+                          type="button"
+                          onClick={() => handleSort("totalTested")}
+                          className="inline-flex items-center justify-end gap-1 hover:text-sky-700 dark:hover:text-sky-300 uppercase"
+                        >
+                          Total Dites {renderSortIcon("totalTested")}
+                        </button>
+                      </th>
+                      <th className="py-2 px-2 text-right">
+                        <button
+                          type="button"
+                          onClick={() => handleSort("totalIdentified")}
+                          className="inline-flex items-center justify-end gap-1 hover:text-amber-700 dark:hover:text-amber-300 uppercase"
+                        >
+                          Teridentifikasi {renderSortIcon("totalIdentified")}
+                        </button>
+                      </th>
+                      <th className="py-2 px-2 text-right">
+                        <button
+                          type="button"
+                          onClick={() => handleSort("avgTested")}
+                          className="inline-flex items-center justify-end gap-1 hover:text-slate-800 dark:hover:text-slate-200 uppercase"
+                        >
+                          Rata² Dites {renderSortIcon("avgTested")}
+                        </button>
+                      </th>
                       {unknownMode === "separate" && (
-                        <th className="py-2 pl-2 text-right">Unknown</th>
+                        <th className="py-2 pl-2 text-right">
+                          <button
+                            type="button"
+                            onClick={() => handleSort("unknownCount")}
+                            className="inline-flex items-center justify-end gap-1 hover:text-slate-800 dark:hover:text-slate-200 uppercase"
+                          >
+                            Unknown {renderSortIcon("unknownCount")}
+                          </button>
+                        </th>
                       )}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {data.items.map((item) => {
+                    {sortedItems.map((item) => {
                       const isExp = !!expandedFamilies[item.code];
                       const hasChildren = level === "family" && item.children && item.children.length > 0;
                       return (
@@ -913,6 +1095,12 @@ export default function MisconceptionsPage() {
                                 {item.prevalenceRate}%
                               </span>
                             </td>
+                            <td className="py-2 px-2 text-right font-mono font-semibold text-sky-700 dark:text-sky-300">
+                              {item.totalTested.toLocaleString("id-ID")}
+                            </td>
+                            <td className="py-2 px-2 text-right font-mono font-semibold text-amber-700 dark:text-amber-300">
+                              {item.totalIdentified.toLocaleString("id-ID")}
+                            </td>
                             <td className="py-2 px-2 text-right font-mono text-slate-500">{item.avgTested}</td>
                             {unknownMode === "separate" && (
                               <td className="py-2 pl-2 text-right font-mono text-amber-600 dark:text-amber-400">
@@ -938,6 +1126,12 @@ export default function MisconceptionsPage() {
                                 <td className="py-1.5 px-2 text-right font-mono">{ch.evaluatedStudents}</td>
                                 <td className="py-1.5 px-2 text-right font-mono">{ch.hasMisconceptionStudents}</td>
                                 <td className="py-1.5 px-2 text-right font-mono">{ch.prevalenceRate}%</td>
+                                <td className="py-1.5 px-2 text-right font-mono text-sky-700 dark:text-sky-300">
+                                  {ch.totalTested.toLocaleString("id-ID")}
+                                </td>
+                                <td className="py-1.5 px-2 text-right font-mono text-amber-700 dark:text-amber-300">
+                                  {ch.totalIdentified.toLocaleString("id-ID")}
+                                </td>
                                 <td className="py-1.5 px-2 text-right font-mono text-slate-500">{ch.avgTested}</td>
                                 {unknownMode === "separate" && (
                                   <td className="py-1.5 pl-2 text-right font-mono text-amber-600 dark:text-amber-400">
